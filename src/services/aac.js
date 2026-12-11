@@ -368,7 +368,12 @@ export async function appendAacTripPoints(tripId, organizationId, points) {
       accuracy_m: p.accuracy ?? null,
       sequence_no: p.sequenceNo ?? index,
     }))
-    const { error } = await supabase.from('aac_trip_points').insert(rows)
+    // upsert idempotent : nécessite l'index unique (trip_id, sequence_no)
+    // de la migration 20261011180000. Un timeout client après un INSERT
+    // commité ne crée alors plus de doublons au renvoi du batch.
+    const { error } = await supabase
+      .from('aac_trip_points')
+      .upsert(rows, { onConflict: 'trip_id,sequence_no', ignoreDuplicates: true })
     if (error) throw error
     return { error: null }
   } catch (error) {
@@ -412,7 +417,9 @@ export async function saveAacTripDetails(tripId, meta) {
       return { trip: null, error: null, persisted: false }
     }
     if (error) throw error
-    return { trip: mapTrip(data), error: null, persisted: true }
+    // inProgressOnly : 0 ligne si le trajet est déjà clôturé — persisted
+    // doit refléter la réalité pour que l'UI puisse réagir.
+    return { trip: mapTrip(data), error: null, persisted: Boolean(data) }
   } catch (error) {
     return { trip: null, error: toUserError(error, 'generic'), persisted: false }
   }
@@ -443,9 +450,11 @@ export async function completeAacTrip(tripId, studentId, {
     }
     const meta = tripMetaPayload({ mandatoryRvp, extraRvp, drivingConditions })
 
-    let { data, error } = await updateAacTripRow(tripId, { ...base, ...meta })
+    // Garde de statut : ne jamais « terminer » un trajet déjà clôturé ou
+    // annulé (double arrêt, reprise concurrente).
+    let { data, error } = await updateAacTripRow(tripId, { ...base, ...meta }, { inProgressOnly: true })
     if (error && isMissingColumn(error) && Object.keys(meta).length) {
-      ;({ data, error } = await updateAacTripRow(tripId, base))
+      ;({ data, error } = await updateAacTripRow(tripId, base, { inProgressOnly: true }))
     }
     if (error) throw error
     if (!data) throw new Error('Impossible de terminer le trajet.')

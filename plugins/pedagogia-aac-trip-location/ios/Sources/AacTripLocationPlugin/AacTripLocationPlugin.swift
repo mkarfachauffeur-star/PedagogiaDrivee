@@ -33,6 +33,10 @@ public class AacTripLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManag
     private var activeObserver: NSObjectProtocol?
     private var inactiveObserver: NSObjectProtocol?
     private let maxPoints = 20000
+    /// Persistance sur disque bornée (voir append) : horodatage du dernier
+    /// enregistrement et nombre de points accumulés depuis.
+    private var lastPersistAt = Date.distantPast
+    private var pointsSincePersist = 0
     /// Dernière lecture de `locationServicesEnabled()`, faite hors du fil principal.
     /// Nil tant que cette lecture n’est pas revenue : on n’en déduit pas un refus.
     private var servicesEnabledCache: Bool?
@@ -393,10 +397,19 @@ public class AacTripLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManag
     }
 
     @objc func drain(_ call: CAPPluginCall) {
-        let snapshot = points
-        points = []
-        persist()
-        call.resolve(["points": snapshot])
+        // didUpdateLocations/append tournent sur le fil principal : le drain
+        // doit y être sérialisé aussi, sinon un point peut être perdu entre
+        // la copie du tampon et sa remise à zéro.
+        onMain { [weak self] in
+            guard let self else {
+                call.resolve(["points": []])
+                return
+            }
+            let snapshot = self.points
+            self.points = []
+            self.persist()
+            call.resolve(["points": snapshot])
+        }
     }
 
     @objc func getStatus(_ call: CAPPluginCall) {
@@ -646,7 +659,13 @@ public class AacTripLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManag
             points.removeFirst(points.count - maxPoints)
         }
         notifyListeners("location", data: point)
-        persist()
+        pointsSincePersist += 1
+        // Persistance bornée : réécrire tout le tampon (jusqu'à 20 000
+        // points) à chaque fix coûte CPU/batterie sur trajet long. Le drain
+        // JS toutes les 4 s et les arrêts persistent toujours immédiatement.
+        if pointsSincePersist >= 25 || Date().timeIntervalSince(lastPersistAt) >= 30 {
+            persist()
+        }
     }
 
     private func clearBuffer() {
@@ -721,6 +740,8 @@ public class AacTripLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManag
 
     private func persist() {
         let snapshot = points
+        lastPersistAt = Date()
+        pointsSincePersist = 0
         let url = bufferURL
         persistQueue.async {
             guard let data = try? JSONSerialization.data(withJSONObject: snapshot) else { return }

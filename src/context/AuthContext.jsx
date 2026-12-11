@@ -52,6 +52,24 @@ export function AuthProvider({ children }) {
       if (error) throw error
       setProfile(data ?? null)
 
+      // Compte désactivé côté serveur : révoquer aussi les sessions déjà
+      // ouvertes (le contrôle à la connexion seule ne suffit pas).
+      if (data && data.is_active === false) {
+        try {
+          await supabase.auth.signOut()
+        } catch {
+          // La session locale est réinitialisée ci-dessous dans tous les cas.
+        }
+        setSession(null)
+        setSupabaseRole(null)
+        setProfile(null)
+        setOrganization(null)
+        setSubscription(null)
+        setStudentCount(0)
+        setIsSuperAdmin(false)
+        return
+      }
+
       if (superAdmin) {
         setOrganization(null)
         setSubscription(null)

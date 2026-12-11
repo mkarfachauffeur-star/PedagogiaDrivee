@@ -60,6 +60,11 @@ Deno.serve(async (req) => {
       return json({ error: 'Paramètres invalides (role)' }, 400)
     }
 
+    // Élévation intra-organisation : une secrétaire ne peut pas créer de gérant.
+    if (role === 'manager' && callerProfile.role !== 'manager') {
+      return json({ error: 'Seul le gérant peut inviter un autre gérant.' }, 403)
+    }
+
     if (isSimulator) {
       if (!fullName) {
         return json({ error: 'Le nom du simulateur est obligatoire.' }, 400)

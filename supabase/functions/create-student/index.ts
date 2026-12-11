@@ -331,6 +331,17 @@ Deno.serve(async (req) => {
     }
 
     if (teacherId) {
+      // L'enseignant référent doit appartenir à l'organisation appelante :
+      // une affectation cross-organisation donnerait accès au dossier élève.
+      const { data: teacherRow } = await admin
+        .from('teachers')
+        .select('profile_id')
+        .eq('profile_id', teacherId)
+        .eq('organization_id', orgId)
+        .maybeSingle()
+      if (!teacherRow) {
+        return json({ error: 'Enseignant référent invalide pour cette organisation.' }, 400)
+      }
       await admin.from('student_assignments').insert({
         student_id: student.id,
         teacher_id: teacherId,
