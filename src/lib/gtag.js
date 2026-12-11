@@ -1,3 +1,4 @@
+/* global process */
 /** @typedef {Record<string, string | number | boolean | undefined>} GtagEventParams */
 
 import { isNativeApp } from './nativeApp'

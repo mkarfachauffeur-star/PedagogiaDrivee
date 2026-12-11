@@ -115,6 +115,7 @@ export default function AacPanel({
   const seqRef = useRef(0)
   const trackerRef = useRef(null)
   const sessionTripRef = useRef(null)
+  const resumingRef = useRef(false)
   const resumeTrackingRef = useRef(async () => {})
   const flushPointsRef = useRef(async () => {})
   const aliveRef = useRef(true)
@@ -390,41 +391,45 @@ export default function AacPanel({
 
   async function resumeTracking(trip) {
     if (!aliveRef.current) return
-    applyTripDetails(trip)
-    activeTripRef.current = trip
-    setTracking(true)
-    startClock(trip.startedAt)
-    const access = await requestLocationAccess()
-    if (!aliveRef.current) return
-    setLocationScope(access.scope || '')
-    if (!access.granted) {
-      setGpsStatus(access.status)
-      return
-    }
-    const loaded = await getAacTripPoints(trip.id)
-    if (!aliveRef.current) return
-    let seeded = mergeGpsPoints(loaded.points || [], pointsRef.current, pointBufferRef.current)
-    if (!seeded.length) {
-      try {
-        const fix = await acquireAccuratePosition()
-        if (!aliveRef.current) return
-        if (fix.weak) {
-          setGpsStatus('weak')
-          return
-        }
-        seeded = [{ ...fix.position, sequenceNo: 0 }]
-        pointBufferRef.current = seeded
-        await flushPoints(trip.id, organizationIdRef.current || trip.organizationId)
-        if (!aliveRef.current) return
-      } catch (err) {
-        if (!aliveRef.current) return
-        const status = err.locationStatus || classifyLocationError(err)
-        setGpsStatus(status)
-        setError(err.message || LOCATION_STATUS_MESSAGES[status] || LOCATION_STATUS_MESSAGES.timeout)
+    resumingRef.current = true
+    try {
+      applyTripDetails(trip)
+      activeTripRef.current = trip
+      startClock(trip.startedAt)
+      const access = await requestLocationAccess()
+      if (!aliveRef.current) return
+      setLocationScope(access.scope || '')
+      if (!access.granted) {
+        setGpsStatus(access.status)
         return
       }
+      const loaded = await getAacTripPoints(trip.id)
+      if (!aliveRef.current) return
+      let seeded = mergeGpsPoints(loaded.points || [], pointsRef.current, pointBufferRef.current)
+      if (!seeded.length) {
+        try {
+          const fix = await acquireAccuratePosition()
+          if (!aliveRef.current) return
+          if (fix.weak) {
+            setGpsStatus('weak')
+            return
+          }
+          seeded = [{ ...fix.position, sequenceNo: 0 }]
+          pointBufferRef.current = seeded
+          await flushPoints(trip.id, organizationIdRef.current || trip.organizationId)
+          if (!aliveRef.current) return
+        } catch (err) {
+          if (!aliveRef.current) return
+          const status = err.locationStatus || classifyLocationError(err)
+          setGpsStatus(status)
+          setError(err.message || LOCATION_STATUS_MESSAGES[status] || LOCATION_STATUS_MESSAGES.timeout)
+          return
+        }
+      }
+      armTracking(trip, seeded)
+    } finally {
+      resumingRef.current = false
     }
-    armTracking(trip, seeded)
   }
 
   resumeTrackingRef.current = resumeTracking
@@ -510,6 +515,15 @@ export default function AacPanel({
     startTokenRef.current += 1
     setStopBusy(true)
     setError('')
+    // Une reprise éventuellement en vol doit se terminer avant la mesure :
+    // arrêter pendant la reprise laisserait le tampon vide et la distance
+    // enregistrée serait écrasée à 0 km.
+    if (resumingRef.current) {
+      const deadline = Date.now() + 15000
+      while (resumingRef.current && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 250))
+      }
+    }
     await stopLocalTracking()
     if (flushLoopRef.current) {
       clearInterval(flushLoopRef.current)
@@ -539,6 +553,15 @@ export default function AacPanel({
       // terminer (erreur explicite) au lieu de rester sur « Arrêt du trajet… ».
       await traceGpsAwait(flushPoints(trip.id, orgId), 'flushPoints(stop)', 20000)
 
+      // Tampon vide (reprise impossible, permission refusée à la réouverture…) :
+      // recharger les points déjà en base plutôt que mesurer 0 km.
+      if (!pointsRef.current.length) {
+        const loaded = await traceGpsAwait(getAacTripPoints(trip.id), 'getAacTripPoints(stop)', 15000)
+        if (loaded?.points?.length) {
+          pointsRef.current = mergeGpsPoints(loaded.points, pointBufferRef.current)
+        }
+      }
+
       const measured = measureTrack(pointsRef.current)
       const details = detailsRef.current
       const { trip: completed, error: stopError } = await traceGpsAwait(
@@ -558,6 +581,9 @@ export default function AacPanel({
       activeTripRef.current = null
       sessionTripRef.current = null
       pointsRef.current = []
+      // Purger aussi le tampon d'envoi : des points du trajet clôturé ne
+      // doivent pas être fusionnés au prochain trajet (collision sequenceNo).
+      pointBufferRef.current = []
       setTracking(false)
       setLivePoints([])
       setLastAccuracy(null)

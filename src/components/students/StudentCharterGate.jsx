@@ -30,6 +30,11 @@ export default function StudentCharterGate({ children }) {
   if (error || !status) {
     return (
       <EmptyState
+        action={(
+          <button className="lesson-btn px-4 py-2.5 text-sm font-semibold" onClick={() => void refresh()} type="button">
+            Réessayer
+          </button>
+        )}
         className="border-amber-200 bg-amber-50/80"
         icon="📜"
         message={getUserFacingError(error, 'load') || 'Impossible de vérifier l\'acceptation de la charte d\'engagement.'}

@@ -142,6 +142,7 @@ async function getTripPlugin() {
     try {
       module = await import('pedagogia-aac-trip-location')
     } catch (error) {
+      tripPluginMissing = true
       gpsLog('plugin AacTripLocation indisponible', `${error?.code || ''} ${error?.message || error}`)
       trace('GP 8 sortie getTripPlugin')
       return null
@@ -149,6 +150,7 @@ async function getTripPlugin() {
     trace('GP 2 import terminé')
     const found = module?.AacTripLocation
     if (!found || typeof found.requestPermissions !== 'function') {
+      tripPluginMissing = true
       gpsLog('plugin AacTripLocation indisponible', 'export AacTripLocation manquant')
       trace('GP 8 sortie getTripPlugin')
       return null
@@ -491,10 +493,16 @@ function watchIosTrip(onUpdate, onError, options) {
       try {
         const drained = await traceGpsAwait(plugin.drain(), 'drain(final)', 8000)
         for (const point of drained?.points || []) onUpdate(normalizeNativePoint(point))
-        await traceGpsAwait(plugin.stop(), 'stop', 8000)
       } catch {
         // Un drain final en échec ne doit pas bloquer la clôture du trajet :
         // les points déjà remontés restent dans le tampon JS.
+      }
+      // stop() reste obligatoire même si le drain a échoué : sinon le relevé
+      // natif (arrière-plan inclus) continuerait indéfiniment.
+      try {
+        await traceGpsAwait(plugin.stop(), 'stop', 8000)
+      } catch {
+        // L'arrêt natif reste best-effort à la clôture.
       }
     }
     stopped = true

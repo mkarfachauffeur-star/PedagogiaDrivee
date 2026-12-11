@@ -6,7 +6,7 @@ import MfaChallenge from './platform/MfaChallenge'
 import LoadingSpinner from './ui/LoadingSpinner'
 
 export default function PlatformProtectedRoute({ children }) {
-  const { isAuthenticated, isSuperAdmin, loading } = useAuth()
+  const { isAuthenticated, isSuperAdmin, loading, mustChangePassword } = useAuth()
   const location = useLocation()
   // null : vérification en cours ; true : code de double authentification attendu.
   const [needsCode, setNeedsCode] = useState(null)
@@ -23,6 +23,11 @@ export default function PlatformProtectedRoute({ children }) {
   }, [loading, isAuthenticated, isSuperAdmin])
 
   if (loading) return <LoadingSpinner label="Vérification accès plateforme…" />
+
+  if (mustChangePassword) {
+    return <Navigate to="/login" replace state={{ from: location.pathname, forcePasswordChange: true }} />
+  }
+
   if (!isAuthenticated || !isSuperAdmin) {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />
   }

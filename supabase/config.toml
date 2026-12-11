@@ -47,6 +47,11 @@ verify_jwt = false
 
 [auth]
 site_url = "https://www.pedagogia-drive.fr"
+# Aucune inscription publique : tous les comptes sont créés par les edge
+# functions (register-organization, invite-user, platform-*). Le trigger
+# handle_new_user lit role/organization_id dans les métadonnées du signup ;
+# laisser le signup public ouvert permettrait l'auto-attribution d'un rôle.
+enable_signup = false
 additional_redirect_urls = [
   "https://www.pedagogia-drive.fr/accept-invite",
   "https://www.pedagogia-drive.fr/**",

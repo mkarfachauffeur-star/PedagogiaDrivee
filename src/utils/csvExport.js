@@ -66,7 +66,7 @@ export function buildCsvContent({ generatedAt, meta = [], headers, rows }) {
   const lines = []
   lines.push(`Généré le;${escapeCsvCell(generatedAt)}`)
   meta.forEach(([label, value]) => lines.push(`${escapeCsvCell(label)};${escapeCsvCell(value)}`))
-  if (meta.length || true) lines.push('')
+  lines.push('')
   lines.push(headers.map(escapeCsvCell).join(';'))
   rows.forEach((row) => {
     lines.push(headers.map((key) => escapeCsvCell(row[key])).join(';'))
